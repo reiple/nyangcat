@@ -166,6 +166,32 @@ def test_restart_resets_everything():
     assert not game.captured_by_trap
 
 
+def test_sounds_load_without_crash():
+    from sounds import load_sounds
+
+    sounds = load_sounds()
+    assert set(sounds) == {"shoot", "enemy_down", "hit", "trap", "capture"}
+    # 오디오 장치가 있으면 Sound 객체, 없으면 None — 어느 쪽이든 게임은 동작해야 한다
+    for name, sound in sounds.items():
+        assert sound is None or isinstance(sound, pygame.mixer.Sound), name
+
+
+def test_player_walk_animation():
+    game, _ = make_game()
+    if len(game.player.frames) < 2:
+        return  # 이미지 리소스가 없는 환경에서는 단일 프레임이므로 생략
+
+    seen = set()
+    for _ in range(int(cfg.PLAYER_WALK_FRAME_TIME * 4 / 0.05)):
+        clear_hazards(game)
+        game.update(0.05, Keys(K_RIGHT))
+        seen.add(id(game.player.image))
+    assert len(seen) >= 2, "이동 중 걷기 프레임이 전환되지 않음"
+
+    game.update(0.05, Keys())
+    assert game.player.image is game.player.frames[0], "정지 시 기본 프레임으로 돌아가지 않음"
+
+
 def test_smoke_simulation():
     """5초 분량의 플레이를 시뮬레이션하며 예외가 없는지 확인한다."""
     game, GameState = make_game()

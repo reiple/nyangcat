@@ -36,6 +36,8 @@ MARKER_COLOR = (255, 240, 80)
 
 # ── 플레이어 ─────────────────────────────────────────
 PLAYER_IMAGE = "cat003.png"
+PLAYER_WALK_IMAGES = ("cat003.png", "cat002.png")  # 이동 애니메이션 프레임
+PLAYER_WALK_FRAME_TIME = 0.15   # 프레임 전환 간격(초)
 PLAYER_SIZE = (40, 80)
 PLAYER_SPEED = 220.0            # px/s
 PLAYER_START_POS = (220, 330)   # 기존 cat.py 시작 위치 유지
@@ -89,8 +91,11 @@ CARRIER_OFFSET_X = 90           # 캐리어가 멈추는 플레이어 옆 거리
 # ── 사운드 ───────────────────────────────────────────
 BGM_FILE = "music-background.mp3"
 BGM_VOLUME = 0.5
+SFX_VOLUME = 0.35               # 합성 효과음 볼륨
 
 # ── UI ──────────────────────────────────────────────
+TITLE_CAT_IMAGE = "cat001.png"
+TITLE_CAT_SIZE = (110, 165)
 FONT_SIZE_LARGE = 56
 FONT_SIZE_MEDIUM = 30
 FONT_SIZE_SMALL = 22

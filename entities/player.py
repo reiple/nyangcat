@@ -12,10 +12,16 @@ class Player(pygame.sprite.Sprite):
     def __init__(self):
         super().__init__()
 
-        # 이미지 불러오기(없으면 기본 도형 사용)
-        self.image = load_image(cfg.PLAYER_IMAGE, cfg.PLAYER_SIZE)
-        if self.image is None:
-            self.image = self._build_fallback_image()
+        # 이동 애니메이션 프레임 불러오기(없으면 기본 도형 사용)
+        self.frames = [image for name in cfg.PLAYER_WALK_IMAGES
+                       if (image := load_image(name, cfg.PLAYER_SIZE,
+                                               remove_bg=True)) is not None]
+        if not self.frames:
+            self.frames = [self._build_fallback_image()]
+        self.frame_index = 0
+        self.anim_timer = 0.0
+        self.moving = False
+        self.image = self.frames[0]
 
         self.rect = self.image.get_rect(center=cfg.PLAYER_START_POS)
         self.pos = pygame.Vector2(self.rect.center)
@@ -24,6 +30,11 @@ class Player(pygame.sprite.Sprite):
         self.health = cfg.PLAYER_MAX_HEALTH
         self.fire_cooldown = 0.0
         self.invincible_timer = 0.0
+
+    @property
+    def touch_image(self):
+        """함정을 만지는 연출에서 사용하는 포즈(마지막 프레임)."""
+        return self.frames[-1]
 
     @staticmethod
     def _build_fallback_image():
@@ -53,7 +64,8 @@ class Player(pygame.sprite.Sprite):
         if pressed[K_DOWN] or pressed[K_s]:
             direction.y += 1
 
-        if direction.length_squared() > 0:
+        self.moving = direction.length_squared() > 0
+        if self.moving:
             direction = direction.normalize()
             self.pos += direction * cfg.PLAYER_SPEED * dt
             self._clamp_to_screen()
@@ -73,6 +85,17 @@ class Player(pygame.sprite.Sprite):
     def update_timers(self, dt):
         self.fire_cooldown = max(0.0, self.fire_cooldown - dt)
         self.invincible_timer = max(0.0, self.invincible_timer - dt)
+
+        # 이동 중에는 프레임을 번갈아 걷기 애니메이션을 재생한다
+        if self.moving and len(self.frames) > 1:
+            self.anim_timer += dt
+            if self.anim_timer >= cfg.PLAYER_WALK_FRAME_TIME:
+                self.anim_timer = 0.0
+                self.frame_index = (self.frame_index + 1) % len(self.frames)
+        else:
+            self.anim_timer = 0.0
+            self.frame_index = 0
+        self.image = self.frames[self.frame_index]
 
         # 무적 시간 동안 반투명 점멸
         if self.invincible_timer > 0 and int(self.invincible_timer * 10) % 2 == 0:
