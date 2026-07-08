@@ -14,7 +14,8 @@ class Player(pygame.sprite.Sprite):
 
         # 이동 애니메이션 프레임 불러오기(없으면 기본 도형 사용)
         self.frames = [image for name in cfg.PLAYER_WALK_IMAGES
-                       if (image := load_image(name, cfg.PLAYER_SIZE)) is not None]
+                       if (image := load_image(name, cfg.PLAYER_SIZE,
+                                               remove_bg=True)) is not None]
         if not self.frames:
             self.frames = [self._build_fallback_image()]
         self.frame_index = 0
