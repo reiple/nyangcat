@@ -1,4 +1,4 @@
-"""게임 루프와 상태 관리."""
+"""게임 루프와 상태 관리(횡스크롤)."""
 
 import math
 import random
@@ -10,6 +10,7 @@ from pygame.locals import (K_ESCAPE, K_RETURN, K_SPACE, K_q, K_r, K_t, KEYDOWN,
 
 import settings as cfg
 from entities.enemy import Enemy
+from entities.goal import Goal
 from entities.player import Player
 from entities.projectile import Projectile
 from entities.trap import Carrier, Trap
@@ -82,17 +83,19 @@ class Game:
     # ── 상태 초기화 ──────────────────────────────────
 
     def reset(self):
-        """점수, 적, 투사체, 함정, 타이머, 연출 상태를 완전히 초기화한다."""
+        """점수, 적, 투사체, 레벨, 타이머, 연출 상태를 완전히 초기화한다."""
         self.player = Player()
         self.enemies = pygame.sprite.Group()
         self.player_shots = pygame.sprite.Group()
         self.enemy_shots = pygame.sprite.Group()
         self.traps = pygame.sprite.Group()
+        self.goal = Goal(cfg.LEVEL_LENGTH - cfg.GOAL_SIZE[0])
+        self._generate_traps()
 
+        self.camera_x = 0.0
         self.score = 0
         self.elapsed = 0.0
         self.enemy_spawn_timer = cfg.ENEMY_SPAWN_INTERVAL
-        self.trap_spawn_timer = cfg.TRAP_SPAWN_INTERVAL
 
         # 함정 연출 상태
         self.trap_timer = 0.0
@@ -104,6 +107,15 @@ class Game:
         self.carrier_target = None
         self.capture_start = None
         self.captured_by_trap = False
+
+    def _generate_traps(self):
+        """레벨 지면 곳곳에 함정을 배치한다."""
+        x = cfg.TRAP_X_START
+        while x < cfg.LEVEL_LENGTH - cfg.TRAP_X_END_MARGIN:
+            kind = Trap.random_kind()
+            size = cfg.TRAP_TOY_SIZE if kind == "toy" else cfg.TRAP_TOWER_SIZE
+            self.traps.add(Trap(kind, (x, cfg.GROUND_Y - size[1] // 2)))
+            x += random.randint(cfg.TRAP_GAP_MIN, cfg.TRAP_GAP_MAX)
 
     def start_game(self):
         self.reset()
@@ -184,43 +196,47 @@ class Game:
     def _update_playing(self, dt, pressed):
         self.elapsed += dt
 
-        # 플레이어(이동 입력을 먼저 반영한 뒤 애니메이션/타이머 갱신)
+        # 플레이어(이동/점프 입력을 먼저 반영한 뒤 애니메이션/타이머 갱신)
         self.player.move(dt, pressed)
         self.player.update_timers(dt)
         if pressed[K_SPACE] and self.player.can_fire():
             self.player_shots.add(self.player.fire())
             self._play_sound("shoot")
 
-        # 생성
+        # 카메라는 플레이어를 따라간다
+        self.camera_x = max(0.0, min(self.player.pos.x - cfg.CAMERA_FOLLOW_X,
+                                     cfg.LEVEL_LENGTH - cfg.SCREEN_WIDTH))
+
+        # 적 생성: 카메라 오른쪽 바깥에서 걸어온다
         self.enemy_spawn_timer -= dt
         if self.enemy_spawn_timer <= 0:
             self.enemy_spawn_timer = self._enemy_spawn_interval()
-            x = random.randint(cfg.ENEMY_SPAWN_MARGIN,
-                               cfg.SCREEN_WIDTH - cfg.ENEMY_SPAWN_MARGIN)
-            self.enemies.add(Enemy(x, self._enemy_speed()))
-
-        self.trap_spawn_timer -= dt
-        if self.trap_spawn_timer <= 0:
-            self.trap_spawn_timer = cfg.TRAP_SPAWN_INTERVAL
-            if len(self.traps) < cfg.TRAP_MAX_COUNT:
-                self._spawn_trap()
+            spawn_x = self.camera_x + cfg.SCREEN_WIDTH + cfg.ENEMY_SIZE[0]
+            if spawn_x < cfg.LEVEL_LENGTH:
+                self.enemies.add(Enemy(spawn_x, self._enemy_speed()))
 
         # 이동
         self.enemies.update(dt)
         for enemy in self.enemies:
             if enemy.fire_ready:
                 enemy.fire_ready = False
-                self.enemy_shots.add(Projectile.enemy_shot(enemy.rect.midbottom))
+                direction = 1 if self.player.pos.x > enemy.pos.x else -1
+                muzzle = (enemy.rect.centerx + direction * enemy.rect.width // 2,
+                          enemy.rect.centery)
+                self.enemy_shots.add(Projectile.enemy_shot(muzzle, direction))
         self.player_shots.update(dt)
         self.enemy_shots.update(dt)
         self.traps.update(dt)
+        self._cull_offscreen()
 
         # 충돌: 플레이어 투사체 ↔ 적
         killed = pygame.sprite.groupcollide(self.enemies, self.player_shots, True, True)
         if killed:
             self.score += len(killed) * cfg.KILL_SCORE
             self._play_sound("enemy_down")
-        if self.score >= cfg.SCORE_TO_CLEAR:
+
+        # 목표(친구 철장) 도달 → 구출 성공
+        if self.player.rect.colliderect(self.goal.rect):
             self.state = GameState.CLEAR
             return
 
@@ -242,14 +258,16 @@ class Game:
         if trap_hits:
             self._start_trap_sequence(trap_hits[0])
 
-    def _spawn_trap(self):
-        """플레이어와 일정 거리 이상 떨어진 위치에 함정을 생성한다."""
-        for _ in range(10):
-            x = random.randint(40, cfg.SCREEN_WIDTH - 40)
-            y = random.randint(cfg.TRAP_SPAWN_Y_MIN, cfg.TRAP_SPAWN_Y_MAX)
-            if pygame.Vector2(x, y).distance_to(self.player.pos) >= cfg.TRAP_SAFE_DISTANCE:
-                self.traps.add(Trap(Trap.random_kind(), (x, y)))
-                return
+    def _cull_offscreen(self):
+        """카메라 시야에서 충분히 벗어난 객체를 제거한다."""
+        view_left = self.camera_x - cfg.CULL_MARGIN
+        view_right = self.camera_x + cfg.SCREEN_WIDTH + cfg.CULL_MARGIN
+        for enemy in self.enemies:
+            if enemy.rect.right < view_left:
+                enemy.kill()
+        for shot in list(self.player_shots) + list(self.enemy_shots):
+            if shot.rect.right < view_left or shot.rect.left > view_right:
+                shot.kill()
 
     # ── 함정 연출 ────────────────────────────────────
 
@@ -261,16 +279,14 @@ class Game:
         self.approach_start = pygame.Vector2(self.player.pos)
         self._play_sound("trap")
 
-        # 함정 옆(가까운 쪽)으로 다가간다
+        # 함정 옆(가까운 쪽) 지면으로 다가간다
         if self.player.pos.x <= trap.rect.centerx:
             target_x = trap.rect.left - self.player.rect.width / 2 + 8
         else:
             target_x = trap.rect.right + self.player.rect.width / 2 - 8
         target_x = max(self.player.rect.width / 2,
-                       min(cfg.SCREEN_WIDTH - self.player.rect.width / 2, target_x))
-        target_y = max(self.player.rect.height / 2,
-                       min(cfg.SCREEN_HEIGHT - self.player.rect.height / 2,
-                           trap.rect.centery))
+                       min(cfg.LEVEL_LENGTH - self.player.rect.width / 2, target_x))
+        target_y = cfg.GROUND_Y - self.player.rect.height / 2
         self.approach_target = pygame.Vector2(target_x, target_y)
 
     def _update_trap_sequence(self, dt):
@@ -309,29 +325,30 @@ class Game:
                 self.state = GameState.GAME_OVER
 
     def _spawn_carrier(self):
-        """플레이어 옆에 멈추도록 화면 밖에서 캐리어를 등장시킨다."""
-        if self.player.pos.x < cfg.SCREEN_WIDTH / 2:
+        """플레이어 옆에 멈추도록 화면(카메라 시야) 밖에서 캐리어를 등장시킨다."""
+        carrier_y = cfg.GROUND_Y - cfg.CARRIER_SIZE[1] / 2
+        player_screen_x = self.player.pos.x - self.camera_x
+        if player_screen_x < cfg.SCREEN_WIDTH / 2:
             side = 1   # 오른쪽에서 등장
-            start_x = cfg.SCREEN_WIDTH + cfg.CARRIER_SIZE[0]
+            start_x = self.camera_x + cfg.SCREEN_WIDTH + cfg.CARRIER_SIZE[0]
         else:
             side = -1  # 왼쪽에서 등장
-            start_x = -cfg.CARRIER_SIZE[0]
+            start_x = self.camera_x - cfg.CARRIER_SIZE[0]
 
         target_x = self.player.pos.x + side * cfg.CARRIER_OFFSET_X
-        target_x = max(cfg.CARRIER_SIZE[0] / 2,
-                       min(cfg.SCREEN_WIDTH - cfg.CARRIER_SIZE[0] / 2, target_x))
-        self.carrier_start = pygame.Vector2(start_x, self.player.pos.y)
-        self.carrier_target = pygame.Vector2(target_x, self.player.pos.y)
+        self.carrier_start = pygame.Vector2(start_x, carrier_y)
+        self.carrier_target = pygame.Vector2(target_x, carrier_y)
         self.carrier = Carrier(self.carrier_start)
         self._play_sound("capture")
 
     # ── 렌더링 ───────────────────────────────────────
 
+    def _blit_world(self, image, rect, y_offset=0):
+        """월드 좌표의 객체를 카메라 기준 화면 좌표로 그린다."""
+        self.screen.blit(image, (rect.x - round(self.camera_x), rect.y + y_offset))
+
     def draw(self):
-        if self.background is not None:
-            self.screen.blit(self.background, (0, 0))
-        else:
-            self.screen.fill(cfg.SKY_BLUE)
+        self._draw_background()
 
         if self.state == GameState.TITLE:
             self._draw_title()
@@ -347,27 +364,49 @@ class Game:
         elif self.state == GameState.CLEAR:
             self._draw_clear()
 
+    def _draw_background(self):
+        """배경은 카메라보다 느리게 움직여 원경 효과를 낸다."""
+        if self.background is not None:
+            offset = -round(self.camera_x * cfg.BG_PARALLAX) % cfg.SCREEN_WIDTH
+            self.screen.blit(self.background, (offset - cfg.SCREEN_WIDTH, 0))
+            self.screen.blit(self.background, (offset, 0))
+        else:
+            self.screen.fill(cfg.SKY_BLUE)
+
+        # 지면
+        pygame.draw.rect(self.screen, cfg.GRASS_COLOR,
+                         (0, cfg.GROUND_Y, cfg.SCREEN_WIDTH, 12))
+        pygame.draw.rect(self.screen, cfg.DIRT_COLOR,
+                         (0, cfg.GROUND_Y + 12, cfg.SCREEN_WIDTH,
+                          cfg.SCREEN_HEIGHT - cfg.GROUND_Y - 12))
+
     def _draw_world(self):
-        self.traps.draw(self.screen)
-        self.enemies.draw(self.screen)
-        self.player_shots.draw(self.screen)
-        self.enemy_shots.draw(self.screen)
+        for trap in self.traps:
+            self._blit_world(trap.image, trap.rect)
+        self._blit_world(self.goal.image, self.goal.rect)
+        for enemy in self.enemies:
+            self._blit_world(enemy.image, enemy.rect)
+        for shot in self.player_shots:
+            self._blit_world(shot.image, shot.rect)
+        for shot in self.enemy_shots:
+            self._blit_world(shot.image, shot.rect)
 
         # 함정 연출 중에는 고양이가 만지는 포즈로 설레며 들썩이는 모습을 보여준다
         if self.state == GameState.TRAP_INTERACTION:
             bob = round(math.sin(self.trap_timer * 8.0) * 3)
-            self.screen.blit(self.player.touch_image, self.player.rect.move(0, bob))
+            self._blit_world(self.player.touch_image, self.player.rect, bob)
         else:
-            self.screen.blit(self.player.image, self.player.rect)
+            self._blit_world(self.player.image, self.player.rect)
 
         if self.carrier is not None:
-            self.screen.blit(self.carrier.image, self.carrier.rect)
+            self._blit_world(self.carrier.image, self.carrier.rect)
 
         self._draw_trap_marker()
 
     def _draw_trap_marker(self):
         """연출 단계가 화면에서 구분되도록 고양이 머리 위에 표시를 그린다."""
-        marker_pos = (self.player.rect.centerx, self.player.rect.top - 18)
+        marker_pos = (self.player.rect.centerx - round(self.camera_x),
+                      self.player.rect.top - 18)
         if self.state == GameState.TRAP_APPROACH:
             rect = self.exclamation_mark.get_rect(center=marker_pos)
             self.screen.blit(self.exclamation_mark, rect)
@@ -388,6 +427,15 @@ class Game:
             draw_heart(self.screen, (x, cfg.HUD_MARGIN + cfg.HEART_SIZE // 2),
                        cfg.HEART_SIZE, color)
 
+        # 진행도 바: 친구들까지 얼마나 왔는지 표시
+        bar = pygame.Rect(0, 0, cfg.PROGRESS_BAR_WIDTH, cfg.PROGRESS_BAR_HEIGHT)
+        bar.midtop = (cfg.SCREEN_WIDTH // 2, cfg.HUD_MARGIN)
+        pygame.draw.rect(self.screen, cfg.PROGRESS_BG_COLOR, bar, border_radius=4)
+        progress = min(self.player.pos.x / self.goal.rect.centerx, 1.0)
+        filled = bar.copy()
+        filled.width = max(round(bar.width * progress), cfg.PROGRESS_BAR_HEIGHT)
+        pygame.draw.rect(self.screen, cfg.PROGRESS_BAR_COLOR, filled, border_radius=4)
+
     def _draw_text_center(self, text, font, y, color=None):
         surface = font.render(text, True, color or cfg.WHITE)
         rect = surface.get_rect(center=(cfg.SCREEN_WIDTH // 2, y))
@@ -399,9 +447,9 @@ class Game:
             rect = self.title_cat.get_rect(midright=(cfg.SCREEN_WIDTH - 30, 190))
             self.screen.blit(self.title_cat, rect)
         self._draw_text_center("NYANGCAT", self.font_large, 110)
-        self._draw_text_center("The last cat sets out to rescue its friends",
+        self._draw_text_center("Run right and rescue your caged friends!",
                                self.font_small, 160)
-        self._draw_text_center("Move: Arrow / WASD    Shoot: SPACE    Pause: ESC",
+        self._draw_text_center("Move: Arrow / AD    Jump: Up / W    Shoot: SPACE",
                                self.font_small, 230)
         self._draw_text_center("Beware of toys and cat towers - they are traps!",
                                self.font_small, 258, cfg.MARKER_COLOR)
@@ -424,8 +472,9 @@ class Game:
 
     def _draw_clear(self):
         self.screen.blit(self.overlay, (0, 0))
-        self._draw_text_center("STAGE CLEAR!", self.font_large, 130)
-        self._draw_text_center("Nyangcat rescued its friends!", self.font_small, 180)
+        self._draw_text_center("FRIENDS RESCUED!", self.font_large, 130)
+        self._draw_text_center("Nyangcat reached the cage and freed its friends!",
+                               self.font_small, 180)
         self._draw_text_center(f"SCORE {self.score}", self.font_medium, 225)
         self._draw_text_center("R: Restart    T: Title", self.font_small, 285)
 

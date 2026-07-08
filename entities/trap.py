@@ -13,7 +13,7 @@ KIND_TOWER = "tower"
 
 
 class Trap(pygame.sprite.Sprite):
-    """공격 대상이 아닌 함정. 등장 직후 점멸하고 일정 시간이 지나면 사라진다."""
+    """공격 대상이 아닌 함정. 레벨 지면에 배치되어 고양이를 유혹한다."""
 
     def __init__(self, kind, center):
         super().__init__()
@@ -63,9 +63,6 @@ class Trap(pygame.sprite.Sprite):
 
     def update(self, dt):
         self.age += dt
-        if self.age >= cfg.TRAP_LIFETIME:
-            self.kill()
-            return
 
         # 등장 직후 점멸로 함정임을 알려준다
         if self.age < cfg.TRAP_BLINK_TIME and int(self.age * 10) % 2 == 0:

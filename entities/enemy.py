@@ -1,4 +1,4 @@
-"""고양이를 잡으러 온 인간 적. 화면 위에서 등장해 아래로 내려온다."""
+"""고양이를 잡으러 온 인간 적. 화면 오른쪽에서 등장해 지면을 따라 걸어온다."""
 
 import random
 
@@ -17,7 +17,7 @@ class Enemy(pygame.sprite.Sprite):
             Enemy._shared_image = self._build_image()
         self.image = Enemy._shared_image
 
-        self.rect = self.image.get_rect(midbottom=(x, 0))
+        self.rect = self.image.get_rect(midbottom=(x, cfg.GROUND_Y))
         self.pos = pygame.Vector2(self.rect.center)
         self.speed = speed
         self.fire_timer = random.uniform(cfg.ENEMY_FIRE_INTERVAL_MIN,
@@ -45,17 +45,13 @@ class Enemy(pygame.sprite.Sprite):
         return surface
 
     def update(self, dt):
-        self.pos.y += self.speed * dt
+        """왼쪽(플레이어 쪽)으로 걸어온다. 화면 밖 제거는 Game이 담당한다."""
+        self.pos.x -= self.speed * dt
         self.rect.center = (round(self.pos.x), round(self.pos.y))
 
-        # 화면 아래로 벗어나면 제거
-        if self.rect.top > cfg.SCREEN_HEIGHT:
-            self.kill()
-            return
-
-        # 화면 안에 들어온 뒤부터 주기적으로 발사 준비
+        # 주기적으로 발사 준비
         self.fire_timer -= dt
-        if self.fire_timer <= 0 and self.rect.bottom > 0:
+        if self.fire_timer <= 0:
             self.fire_ready = True
             self.fire_timer = random.uniform(cfg.ENEMY_FIRE_INTERVAL_MIN,
                                              cfg.ENEMY_FIRE_INTERVAL_MAX)
