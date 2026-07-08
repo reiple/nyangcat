@@ -1,7 +1,7 @@
-"""플레이어(주인공 고양이) 스프라이트. 기존 cat.py의 Cat 이동 로직을 확장했다."""
+"""플레이어(주인공 고양이) 스프라이트. 횡스크롤: 좌우 이동 + 점프 + 중력."""
 
 import pygame
-from pygame.locals import K_LEFT, K_RIGHT, K_UP, K_DOWN, K_a, K_d, K_s, K_w
+from pygame.locals import K_LEFT, K_RIGHT, K_UP, K_a, K_d, K_w
 
 import settings as cfg
 from entities.projectile import Projectile
@@ -13,23 +13,32 @@ class Player(pygame.sprite.Sprite):
         super().__init__()
 
         # 이동 애니메이션 프레임 불러오기(없으면 기본 도형 사용)
-        self.frames = [image for name in cfg.PLAYER_WALK_IMAGES
-                       if (image := load_image(name, cfg.PLAYER_SIZE,
-                                               remove_bg=True)) is not None]
-        if not self.frames:
-            self.frames = [self._build_fallback_image()]
+        self.frames_right = [image for name in cfg.PLAYER_WALK_IMAGES
+                             if (image := load_image(name, cfg.PLAYER_SIZE,
+                                                     remove_bg=True)) is not None]
+        if not self.frames_right:
+            self.frames_right = [self._build_fallback_image()]
+        self.frames_left = [pygame.transform.flip(frame, True, False)
+                            for frame in self.frames_right]
         self.frame_index = 0
         self.anim_timer = 0.0
         self.moving = False
-        self.image = self.frames[0]
+        self.facing = 1  # +1: 오른쪽, -1: 왼쪽
+        self.image = self.frames_right[0]
 
-        self.rect = self.image.get_rect(center=cfg.PLAYER_START_POS)
+        start_y = cfg.GROUND_Y - cfg.PLAYER_SIZE[1] // 2
+        self.rect = self.image.get_rect(center=(cfg.PLAYER_START_X, start_y))
         self.pos = pygame.Vector2(self.rect.center)
-        self._clamp_to_screen()
 
+        self.vel_y = 0.0
+        self.on_ground = True
         self.health = cfg.PLAYER_MAX_HEALTH
         self.fire_cooldown = 0.0
         self.invincible_timer = 0.0
+
+    @property
+    def frames(self):
+        return self.frames_right if self.facing > 0 else self.frames_left
 
     @property
     def touch_image(self):
@@ -53,33 +62,43 @@ class Player(pygame.sprite.Sprite):
         return surface
 
     def move(self, dt, pressed):
-        """방향키/WASD 입력으로 이동한다. 화면 밖으로는 나가지 않는다."""
-        direction = pygame.Vector2(0, 0)
+        """좌우 이동(방향키/AD)과 점프(위/W). 중력을 적용하고 지면에 착지한다."""
+        direction_x = 0
         if pressed[K_LEFT] or pressed[K_a]:
-            direction.x -= 1
+            direction_x -= 1
         if pressed[K_RIGHT] or pressed[K_d]:
-            direction.x += 1
-        if pressed[K_UP] or pressed[K_w]:
-            direction.y -= 1
-        if pressed[K_DOWN] or pressed[K_s]:
-            direction.y += 1
+            direction_x += 1
 
-        self.moving = direction.length_squared() > 0
+        self.moving = direction_x != 0
         if self.moving:
-            direction = direction.normalize()
-            self.pos += direction * cfg.PLAYER_SPEED * dt
-            self._clamp_to_screen()
+            self.facing = direction_x
+            self.pos.x += direction_x * cfg.PLAYER_SPEED * dt
+
+        # 점프는 지면에 있을 때만
+        if (pressed[K_UP] or pressed[K_w]) and self.on_ground:
+            self.vel_y = -cfg.JUMP_VELOCITY
+            self.on_ground = False
+
+        # 중력과 착지
+        self.vel_y += cfg.GRAVITY * dt
+        self.pos.y += self.vel_y * dt
+        ground_center_y = cfg.GROUND_Y - self.rect.height / 2
+        if self.pos.y >= ground_center_y:
+            self.pos.y = ground_center_y
+            self.vel_y = 0.0
+            self.on_ground = True
+
+        self._clamp_to_level()
 
     def set_position(self, pos):
         """함정 연출 등에서 위치를 강제로 지정할 때 사용한다."""
         self.pos = pygame.Vector2(pos)
+        self.vel_y = 0.0
         self.rect.center = (round(self.pos.x), round(self.pos.y))
 
-    def _clamp_to_screen(self):
+    def _clamp_to_level(self):
         half_w = self.rect.width / 2
-        half_h = self.rect.height / 2
-        self.pos.x = max(half_w, min(cfg.SCREEN_WIDTH - half_w, self.pos.x))
-        self.pos.y = max(half_h, min(cfg.SCREEN_HEIGHT - half_h, self.pos.y))
+        self.pos.x = max(half_w, min(cfg.LEVEL_LENGTH - half_w, self.pos.x))
         self.rect.center = (round(self.pos.x), round(self.pos.y))
 
     def update_timers(self, dt):
@@ -107,9 +126,13 @@ class Player(pygame.sprite.Sprite):
         return self.fire_cooldown <= 0.0
 
     def fire(self):
-        """발톱 투사체를 생성하고 발사 쿨다운을 시작한다."""
+        """바라보는 방향으로 발톱 투사체를 발사한다."""
         self.fire_cooldown = cfg.PLAYER_FIRE_COOLDOWN
-        return Projectile.player_shot(self.rect.midtop)
+        if self.facing > 0:
+            muzzle = (self.rect.right, self.rect.centery)
+        else:
+            muzzle = (self.rect.left, self.rect.centery)
+        return Projectile.player_shot(muzzle, self.facing)
 
     def hit(self):
         """피격 처리. 실제로 데미지를 입었으면 True를 반환한다."""

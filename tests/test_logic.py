@@ -1,4 +1,4 @@
-"""화면 없이 실행 가능한 게임 로직 테스트.
+"""화면 없이 실행 가능한 게임 로직 테스트(횡스크롤).
 
 실행: uv run python tests/test_logic.py
 pygame의 dummy 드라이버를 사용하므로 디스플레이/오디오 장치가 없어도 동작한다.
@@ -14,7 +14,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pygame
-from pygame.locals import K_DOWN, K_LEFT, K_RIGHT, K_SPACE, K_UP
+from pygame.locals import K_LEFT, K_RIGHT, K_SPACE, K_UP
 
 import settings as cfg
 
@@ -54,18 +54,59 @@ def trigger_trap(game):
     return trap
 
 
-def test_player_stays_in_bounds():
-    for key, check in [
-        (K_LEFT, lambda p: p.rect.left >= 0),
-        (K_RIGHT, lambda p: p.rect.right <= cfg.SCREEN_WIDTH),
-        (K_UP, lambda p: p.rect.top >= 0),
-        (K_DOWN, lambda p: p.rect.bottom <= cfg.SCREEN_HEIGHT),
-    ]:
-        game, _ = make_game()
-        for _ in range(int(4.0 / 0.05)):
-            clear_hazards(game)
-            game.update(0.05, Keys(key))
-        assert check(game.player), f"화면 경계 이탈: key={key}, rect={game.player.rect}"
+def ground_center_y(game):
+    return cfg.GROUND_Y - game.player.rect.height / 2
+
+
+def test_player_stays_in_level_bounds():
+    # 왼쪽 경계
+    game, _ = make_game()
+    for _ in range(int(3.0 / 0.05)):
+        clear_hazards(game)
+        game.update(0.05, Keys(K_LEFT))
+    assert game.player.rect.left >= 0, f"왼쪽 경계 이탈: {game.player.rect}"
+
+    # 오른쪽 경계(레벨 끝) — 철장에 닿으면 CLEAR이므로 goal을 치워두고 확인
+    game, _ = make_game()
+    game.goal.rect.x = -1000
+    game.player.set_position((cfg.LEVEL_LENGTH - 30, ground_center_y(game)))
+    for _ in range(int(2.0 / 0.05)):
+        clear_hazards(game)
+        game.update(0.05, Keys(K_RIGHT))
+    assert game.player.rect.right <= cfg.LEVEL_LENGTH, f"레벨 끝 이탈: {game.player.rect}"
+
+
+def test_jump_and_land():
+    game, _ = make_game()
+    clear_hazards(game)
+    assert game.player.on_ground
+
+    game.update(0.016, Keys(K_UP))
+    assert not game.player.on_ground, "점프가 시작되지 않음"
+    assert game.player.vel_y < 0, "점프 속도가 위쪽이 아님"
+
+    # 점프 없이 진행하면 다시 착지한다
+    for _ in range(int(2.0 / 0.016)):
+        clear_hazards(game)
+        game.update(0.016, Keys())
+        if game.player.on_ground:
+            break
+    assert game.player.on_ground, "착지하지 않음"
+    assert game.player.rect.bottom == cfg.GROUND_Y, \
+        f"지면 높이가 맞지 않음: {game.player.rect.bottom}"
+
+
+def test_camera_follows_player():
+    game, _ = make_game()
+    clear_hazards(game)
+    assert game.camera_x == 0, "시작 시 카메라가 0이 아님"
+
+    game.player.set_position((1000, ground_center_y(game)))
+    game.update(0.016, Keys())
+    assert game.camera_x > 0, "카메라가 플레이어를 따라가지 않음"
+    player_screen_x = game.player.pos.x - game.camera_x
+    assert abs(player_screen_x - cfg.CAMERA_FOLLOW_X) < cfg.PLAYER_SPEED * 0.032, \
+        f"플레이어 화면 위치가 어긋남: {player_screen_x}"
 
 
 def test_fire_cooldown():
@@ -91,15 +132,50 @@ def test_projectile_kills_enemy_and_scores():
     clear_hazards(game)
 
     enemy = Enemy(320, 0)
-    enemy.pos = pygame.Vector2(320, 200)
-    enemy.rect.center = (320, 200)
     game.enemies.add(enemy)
-    game.player_shots.add(Projectile.player_shot((320, 200)))
+    game.player_shots.add(Projectile.player_shot(enemy.rect.center, 1))
 
     game.update(0.016, Keys())
     assert len(game.enemies) == 0, "투사체에 맞은 적이 제거되지 않음"
     assert game.score == cfg.KILL_SCORE, f"점수가 증가하지 않음: {game.score}"
     assert game.state == GameState.PLAYING
+
+
+def test_tower_breaks_after_three_hits():
+    from entities.projectile import Projectile
+    from entities.trap import KIND_TOWER, KIND_TOY, Trap
+
+    game, GameState = make_game()
+    clear_hazards(game)
+
+    # 플레이어와 떨어진 곳에 캣타워 배치
+    tower = Trap(KIND_TOWER, (400, cfg.GROUND_Y - cfg.TRAP_TOWER_SIZE[1] // 2))
+    game.traps.add(tower)
+
+    for hit_count in range(1, cfg.TOWER_HP + 1):
+        game.player_shots.add(Projectile.player_shot(tower.rect.center, 1))
+        game.update(0.016, Keys())
+        if hit_count < cfg.TOWER_HP:
+            assert tower.alive(), f"{hit_count}번 피격에 벌써 부서짐"
+            assert len(game.player_shots) == 0, "캣타워에 맞은 발사체가 사라지지 않음"
+    assert not tower.alive(), f"{cfg.TOWER_HP}번 맞아도 부서지지 않음"
+    assert game.state == GameState.PLAYING
+
+    # 장난감은 발사체가 통과한다
+    toy = Trap(KIND_TOY, (400, cfg.GROUND_Y - cfg.TRAP_TOY_SIZE[1] // 2))
+    game.traps.add(toy)
+    game.player_shots.add(Projectile.player_shot(toy.rect.center, 1))
+    game.update(0.016, Keys())
+    assert toy.alive(), "장난감이 발사체에 파괴됨"
+    assert len(game.player_shots) == 1, "장난감을 통과해야 할 발사체가 사라짐"
+
+
+def test_reach_goal_clears():
+    game, GameState = make_game()
+    clear_hazards(game)
+    game.player.set_position((game.goal.rect.centerx, ground_center_y(game)))
+    game.update(0.016, Keys())
+    assert game.state == GameState.CLEAR, f"철장 도달이 클리어가 아님: {game.state}"
 
 
 def test_trap_contact_starts_sequence():
@@ -120,7 +196,7 @@ def test_input_blocked_during_trap_sequence():
     pos_before = pygame.Vector2(game.player.pos)
     shots_before = len(game.player_shots)
     for _ in range(10):
-        game.update(0.016, Keys(K_RIGHT, K_SPACE))
+        game.update(0.016, Keys(K_RIGHT, K_SPACE, K_UP))
     assert game.player.pos == pos_before, "연출 중 이동 입력이 적용됨"
     assert len(game.player_shots) == shots_before, "연출 중 발사 입력이 적용됨"
 
@@ -155,10 +231,12 @@ def test_restart_resets_everything():
     assert game.state == GameState.PLAYING
     assert game.score == 0
     assert game.player.health == cfg.PLAYER_MAX_HEALTH
+    assert game.player.pos.x == cfg.PLAYER_START_X, "플레이어가 시작 위치가 아님"
+    assert game.camera_x == 0, "카메라가 초기화되지 않음"
     assert len(game.enemies) == 0
     assert len(game.player_shots) == 0
     assert len(game.enemy_shots) == 0
-    assert len(game.traps) == 0
+    assert len(game.traps) > 0, "레벨 함정이 다시 배치되지 않음"
     assert game.elapsed == 0.0
     assert game.trap_timer == 0.0
     assert game.active_trap is None
@@ -195,7 +273,7 @@ def test_player_walk_animation():
 def test_smoke_simulation():
     """5초 분량의 플레이를 시뮬레이션하며 예외가 없는지 확인한다."""
     game, GameState = make_game()
-    keys = [Keys(K_LEFT, K_SPACE), Keys(K_RIGHT), Keys(K_UP, K_SPACE), Keys(K_DOWN)]
+    keys = [Keys(K_RIGHT, K_SPACE), Keys(K_RIGHT, K_UP), Keys(K_LEFT), Keys(K_UP, K_SPACE)]
     for i in range(int(5.0 / 0.016)):
         game.update(0.016, keys[i % len(keys)])
         game.draw()
