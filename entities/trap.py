@@ -1,4 +1,7 @@
-"""장난감/캣타워 함정과 게임오버 연출용 캐리어."""
+"""장난감/캣타워 함정과 게임오버 연출용 캐리어.
+
+캣타워는 발사체에 여러 번 맞으면 부서져서 길이 열린다.
+"""
 
 import math
 import random
@@ -29,6 +32,7 @@ class Trap(pygame.sprite.Sprite):
         self.rect = self.image.get_rect(center=center)
         self.base_centery = self.rect.centery
         self.age = 0.0
+        self.hp = cfg.TOWER_HP if kind == KIND_TOWER else 0
 
     @staticmethod
     def random_kind():
@@ -60,6 +64,27 @@ class Trap(pygame.sprite.Sprite):
         pygame.draw.rect(surface, cfg.TOWER_BODY_COLOR,
                          (2, height - 10, width - 4, 10), border_radius=4)
         return surface
+
+    def take_hit(self):
+        """캣타워 피격 처리. 부서졌으면 True를 반환한다. 장난감은 맞지 않는다."""
+        if self.kind != KIND_TOWER:
+            return False
+        self.hp -= 1
+        if self.hp <= 0:
+            self.kill()
+            return True
+        self._draw_crack()
+        return False
+
+    def _draw_crack(self):
+        """피격 흔적(금)을 그려서 부서져 가는 것이 보이게 한다."""
+        width, height = self.image.get_size()
+        for _ in range(2):
+            x = random.randint(4, width - 4)
+            y = random.randint(8, height - 8)
+            pygame.draw.line(self.image, cfg.BLACK,
+                             (x - 6, y + random.randint(-4, 4)),
+                             (x + 6, y + random.randint(-4, 4)), 2)
 
     def update(self, dt):
         self.age += dt

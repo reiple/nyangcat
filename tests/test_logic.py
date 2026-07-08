@@ -141,6 +141,35 @@ def test_projectile_kills_enemy_and_scores():
     assert game.state == GameState.PLAYING
 
 
+def test_tower_breaks_after_three_hits():
+    from entities.projectile import Projectile
+    from entities.trap import KIND_TOWER, KIND_TOY, Trap
+
+    game, GameState = make_game()
+    clear_hazards(game)
+
+    # 플레이어와 떨어진 곳에 캣타워 배치
+    tower = Trap(KIND_TOWER, (400, cfg.GROUND_Y - cfg.TRAP_TOWER_SIZE[1] // 2))
+    game.traps.add(tower)
+
+    for hit_count in range(1, cfg.TOWER_HP + 1):
+        game.player_shots.add(Projectile.player_shot(tower.rect.center, 1))
+        game.update(0.016, Keys())
+        if hit_count < cfg.TOWER_HP:
+            assert tower.alive(), f"{hit_count}번 피격에 벌써 부서짐"
+            assert len(game.player_shots) == 0, "캣타워에 맞은 발사체가 사라지지 않음"
+    assert not tower.alive(), f"{cfg.TOWER_HP}번 맞아도 부서지지 않음"
+    assert game.state == GameState.PLAYING
+
+    # 장난감은 발사체가 통과한다
+    toy = Trap(KIND_TOY, (400, cfg.GROUND_Y - cfg.TRAP_TOY_SIZE[1] // 2))
+    game.traps.add(toy)
+    game.player_shots.add(Projectile.player_shot(toy.rect.center, 1))
+    game.update(0.016, Keys())
+    assert toy.alive(), "장난감이 발사체에 파괴됨"
+    assert len(game.player_shots) == 1, "장난감을 통과해야 할 발사체가 사라짐"
+
+
 def test_reach_goal_clears():
     game, GameState = make_game()
     clear_hazards(game)

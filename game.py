@@ -13,7 +13,7 @@ from entities.enemy import Enemy
 from entities.goal import Goal
 from entities.player import Player
 from entities.projectile import Projectile
-from entities.trap import Carrier, Trap
+from entities.trap import KIND_TOWER, Carrier, Trap
 from resources import load_image
 from sounds import load_sounds
 
@@ -234,6 +234,18 @@ class Game:
         if killed:
             self.score += len(killed) * cfg.KILL_SCORE
             self._play_sound("enemy_down")
+
+        # 충돌: 플레이어 투사체 ↔ 캣타워 (여러 번 맞으면 부서져 길이 열린다)
+        tower_hits = pygame.sprite.groupcollide(self.traps, self.player_shots,
+                                                False, False)
+        for trap, shots in tower_hits.items():
+            if trap.kind != KIND_TOWER:
+                continue  # 장난감은 발사체가 그냥 통과한다
+            for shot in shots:
+                shot.kill()
+                if trap.take_hit():
+                    self._play_sound("enemy_down")
+                    break
 
         # 목표(친구 철장) 도달 → 구출 성공
         if self.player.rect.colliderect(self.goal.rect):

@@ -87,6 +87,7 @@ SPAWN_INTERVAL_DECAY = 0.88     # 단계당 생성 간격 감소율
 TOY_IMAGE = "item001.png"
 TRAP_TOY_SIZE = (36, 36)
 TRAP_TOWER_SIZE = (48, 78)
+TOWER_HP = 3                    # 캣타워가 부서지기까지 필요한 피격 횟수
 TRAP_BLINK_TIME = 0.8           # 등장 직후 점멸 시간(초)
 TRAP_X_START = 600              # 첫 함정이 나올 수 있는 최소 x
 TRAP_X_END_MARGIN = 500         # 레벨 끝(철장) 앞 함정 금지 구간
