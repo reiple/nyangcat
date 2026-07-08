@@ -14,6 +14,7 @@ from entities.player import Player
 from entities.projectile import Projectile
 from entities.trap import Carrier, Trap
 from resources import load_image
+from sounds import load_sounds
 
 
 class GameState(Enum):
@@ -52,7 +53,9 @@ class Game:
 
         self.background = load_image("background.png",
                                      (cfg.SCREEN_WIDTH, cfg.SCREEN_HEIGHT))
+        self.title_cat = load_image(cfg.TITLE_CAT_IMAGE, cfg.TITLE_CAT_SIZE)
         self._init_audio()
+        self.sounds = load_sounds()
 
         self.state = GameState.TITLE
         self.reset()
@@ -70,6 +73,11 @@ class Game:
                 self.bgm.play(loops=-1)
         except pygame.error as error:
             print(f"오디오 초기화 실패, 무음으로 진행합니다: {error}")
+
+    def _play_sound(self, name):
+        sound = self.sounds.get(name)
+        if sound is not None:
+            sound.play()
 
     # ── 상태 초기화 ──────────────────────────────────
 
@@ -132,11 +140,17 @@ class Game:
         elif self.state == GameState.PLAYING:
             if event.key == K_ESCAPE:
                 self.state = GameState.PAUSED
+                if pygame.mixer.get_init() is not None:
+                    pygame.mixer.pause()
         elif self.state == GameState.PAUSED:
             if event.key == K_ESCAPE:
                 self.state = GameState.PLAYING
+                if pygame.mixer.get_init() is not None:
+                    pygame.mixer.unpause()
             elif event.key == K_t:
                 self.state = GameState.TITLE
+                if pygame.mixer.get_init() is not None:
+                    pygame.mixer.unpause()
             elif event.key == K_q:
                 self.quit()
         elif self.state in (GameState.GAME_OVER, GameState.CLEAR):
@@ -170,11 +184,12 @@ class Game:
     def _update_playing(self, dt, pressed):
         self.elapsed += dt
 
-        # 플레이어
-        self.player.update_timers(dt)
+        # 플레이어(이동 입력을 먼저 반영한 뒤 애니메이션/타이머 갱신)
         self.player.move(dt, pressed)
+        self.player.update_timers(dt)
         if pressed[K_SPACE] and self.player.can_fire():
             self.player_shots.add(self.player.fire())
+            self._play_sound("shoot")
 
         # 생성
         self.enemy_spawn_timer -= dt
@@ -202,7 +217,9 @@ class Game:
 
         # 충돌: 플레이어 투사체 ↔ 적
         killed = pygame.sprite.groupcollide(self.enemies, self.player_shots, True, True)
-        self.score += len(killed) * cfg.KILL_SCORE
+        if killed:
+            self.score += len(killed) * cfg.KILL_SCORE
+            self._play_sound("enemy_down")
         if self.score >= cfg.SCORE_TO_CLEAR:
             self.state = GameState.CLEAR
             return
@@ -212,6 +229,7 @@ class Game:
         body_hits = pygame.sprite.spritecollide(self.player, self.enemies, False)
         if shot_hits or body_hits:
             if self.player.hit():
+                self._play_sound("hit")
                 for enemy in body_hits:
                     enemy.kill()
                 if self.player.health <= 0:
@@ -241,6 +259,7 @@ class Game:
         self.active_trap = trap
         self.trap_timer = 0.0
         self.approach_start = pygame.Vector2(self.player.pos)
+        self._play_sound("trap")
 
         # 함정 옆(가까운 쪽)으로 다가간다
         if self.player.pos.x <= trap.rect.centerx:
@@ -304,6 +323,7 @@ class Game:
         self.carrier_start = pygame.Vector2(start_x, self.player.pos.y)
         self.carrier_target = pygame.Vector2(target_x, self.player.pos.y)
         self.carrier = Carrier(self.carrier_start)
+        self._play_sound("capture")
 
     # ── 렌더링 ───────────────────────────────────────
 
@@ -333,11 +353,12 @@ class Game:
         self.player_shots.draw(self.screen)
         self.enemy_shots.draw(self.screen)
 
-        # 함정 연출 중에는 고양이가 설레며 들썩이는 모습을 보여준다
-        bob = 0
+        # 함정 연출 중에는 고양이가 만지는 포즈로 설레며 들썩이는 모습을 보여준다
         if self.state == GameState.TRAP_INTERACTION:
             bob = round(math.sin(self.trap_timer * 8.0) * 3)
-        self.screen.blit(self.player.image, self.player.rect.move(0, bob))
+            self.screen.blit(self.player.touch_image, self.player.rect.move(0, bob))
+        else:
+            self.screen.blit(self.player.image, self.player.rect)
 
         if self.carrier is not None:
             self.screen.blit(self.carrier.image, self.carrier.rect)
@@ -374,6 +395,9 @@ class Game:
 
     def _draw_title(self):
         self.screen.blit(self.overlay, (0, 0))
+        if self.title_cat is not None:
+            rect = self.title_cat.get_rect(midright=(cfg.SCREEN_WIDTH - 30, 190))
+            self.screen.blit(self.title_cat, rect)
         self._draw_text_center("NYANGCAT", self.font_large, 110)
         self._draw_text_center("The last cat sets out to rescue its friends",
                                self.font_small, 160)
